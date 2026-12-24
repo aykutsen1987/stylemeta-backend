@@ -1,76 +1,53 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException
-from fastapi.responses import FileResponse
-from fastapi.middleware.cors import CORSMiddleware
-from gradio_client import Client, handle_file
-import os
-import uuid
-import tempfile
-import shutil
+"""StyleMeta backend: uygulama -> bu sunucu -> FASHN API (ücretli)."""
+import base64, os, secrets, time
+import requests
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 
+API = "https://api.fashn.ai/v1"
+KEY = os.environ["FASHN_API_KEY"]
+APP_KEY = os.environ["APP_KEY"]
+CATEGORY = {"upper": "tops", "lower": "bottoms", "dress": "one-pieces"}
+MAX_BYTES = 8 * 1024 * 1024
 app = FastAPI()
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# DAHA GENİŞ VE GÜNCEL MODEL HAVUZU
-MODEL_POOL = [
-    {"name": "Kwai-Kolors", "src": "Kwai-Kolors/Kolors-Virtual-Try-On", "type": "kolors"},
-    {"name": "Nymbo", "src": "Nymbo/Virtual-Try-On", "type": "vton"},
-    {"name": "IDM-VTON", "src": "yisol/IDM-VTON", "type": "vton"},
-    {"name": "Fals-Backup", "src": "fffiloni/IDM-VTON", "type": "vton"} # Yedek
-]
-
 @app.get("/")
-def read_root():
-    return {"status": "Multi-Model Engine Active", "version": "1.2.0"}
+def root():
+    return {"status": "ok"}
 
-@app.post("/tryon")
-async def try_on_proxy(person: UploadFile = File(...), cloth: UploadFile = File(...)):
-    temp_dir = tempfile.mkdtemp()
-    p_path = os.path.join(temp_dir, f"p_{uuid.uuid4()}.jpg")
-    c_path = os.path.join(temp_dir, f"c_{uuid.uuid4()}.jpg")
-    
+def data_uri(upload: UploadFile) -> str:
+    raw = upload.file.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES:
+        raise HTTPException(413, "Görsel çok büyük")
+    return "data:image/jpeg;base64," + base64.b64encode(raw).decode()
+
+@app.post("/tryon/base64")
+def tryon(person: UploadFile = File(...), garment: UploadFile = File(...),
+          garment_type: str = Form("upper"), seed: int = Form(42),
+          x_app_key: str = Header("")):
+    if not secrets.compare_digest(x_app_key.encode(), APP_KEY.encode()):
+        raise HTTPException(401, "Yetkisiz istek")
+    if garment_type not in CATEGORY:
+        raise HTTPException(400, "garment_type: upper, lower veya dress")
+    start = time.time()
+    headers = {"Authorization": f"Bearer {KEY}"}
+    body = {"model_name": "tryon-v1.6", "inputs": {
+        "model_image": data_uri(person), "garment_image": data_uri(garment),
+        "category": CATEGORY[garment_type], "seed": seed,
+        "moderation_level": "conservative", "output_format": "jpeg", "return_base64": True}}
     try:
-        with open(p_path, "wb") as f: f.write(await person.read())
-        with open(c_path, "wb") as f: f.write(await cloth.read())
-
-        for model in MODEL_POOL:
-            try:
-                print(f"📡 {model['name']} deneniyor ({model['src']})...")
-                client = Client(model["src"])
-                
-                if model["type"] == "kolors":
-                    # Kolors için isim kullanmadan tahmin (index üzerinden)
-                    result = client.predict(
-                        handle_file(p_path), handle_file(c_path), 
-                        True, False, 30, 42
-                    )
-                else:
-                    # VTON modelleri için standart yapı
-                    result = client.predict(
-                        dict={"background": handle_file(p_path), "layers": [], "composite": None},
-                        garm_img=handle_file(c_path),
-                        garment_des="garment", is_checked=True, is_auto_mask=True,
-                        denoise_steps=30, seed=42
-                    )
-
-                final_image = result[0] if isinstance(result, (list, tuple)) else result
-                output_file = os.path.join(temp_dir, "result.jpg")
-                shutil.copy(final_image, output_file)
-                
-                print(f"✅ BAŞARILI: {model['name']}")
-                return FileResponse(output_file, media_type="image/jpeg")
-
-            except Exception as e:
-                print(f"⚠️ {model['name']} başarısız oldu: {str(e)[:100]}")
-                continue 
-
-        raise Exception("Şu an tüm yapay zeka servisleri Hugging Face üzerinde bakımda. Lütfen 5-10 dakika sonra tekrar deneyin.")
-
-    except Exception as e:
-        print(f"❌ TÜM MODELLER ÇÖKTÜ: {str(e)}")
-        raise HTTPException(status_code=503, detail=str(e))
+        r = requests.post(f"{API}/run", json=body, headers=headers, timeout=60)
+        r.raise_for_status()
+        job = r.json()["id"]
+        while time.time() - start < 180:
+            s = requests.get(f"{API}/status/{job}", headers=headers, timeout=30)
+            s.raise_for_status()
+            d = s.json()
+            if d["status"] == "completed":
+                return {"image_base64": d["output"][0].split(",", 1)[-1], "format": "jpeg",
+                        "inference_time": f"{time.time() - start:.1f}s", "pipeline": "FASHN-API"}
+            if d["status"] == "failed":
+                raise HTTPException(502, f"Giydirme başarısız: {d.get('error')}")
+            time.sleep(2)
+    except requests.RequestException as e:
+        raise HTTPException(502, f"FASHN API hatası: {e}")
+    raise HTTPException(504, "Zaman aşımı")

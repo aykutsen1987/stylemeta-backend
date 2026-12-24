@@ -1,7 +1,4 @@
 fastapi
 uvicorn
 python-multipart
-gradio_client
-opencv-python-headless
-mediapipe
-numpy<2.0.0
+requests
