@@ -12,3 +12,5 @@ services:
         sync: false
       - key: APP_KEY
         sync: false
+      - key: ADMIN_KEY
+        sync: false
