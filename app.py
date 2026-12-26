@@ -57,12 +57,15 @@ def uyandir(cihaz):
                           headers={"X-Kapi-Secret": KAPI_SECRET}, timeout=90)   # Görsel3D uyuyorsa uyanması sürer
     except requests.RequestException:
         raise HTTPException(503, "Uyandırma sunucusuna ulaşılamadı, biraz sonra tekrar dene")
+    if r.status_code == 409:          # GPU başka uygulamada: iş sırada bekler, 30 sn'de bir yeniden denenir
+        WORKER["uyandirma"] = time.time() - 150
+        return
     if not r.ok:
         try:
             mesaj = r.json()["hata"]
         except Exception:
             mesaj = f"Kaggle uyandırılamadı ({r.status_code})"
-        raise HTTPException(r.status_code if r.status_code in (403, 409) else 503, mesaj)
+        raise HTTPException(403 if r.status_code == 403 else 503, mesaj)
     WORKER["uyandirma"] = time.time()
 
 
