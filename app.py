@@ -18,6 +18,12 @@ def root():
     eksik = [ad for ad, v in (("FASHN_API_KEY", KEY), ("APP_KEY", APP_KEY)) if not v]
     return {"status": "ok" if not eksik else "eksik_ayar", "eksik": eksik}
 
+@app.get("/admin/ozet")
+def admin_ozet(x_admin_key: str = Header("")):
+    if not KOTA.admin_mi(x_admin_key):
+        raise HTTPException(401, "Yetkisiz")
+    return KOTA.ozet()
+
 def data_uri(upload: UploadFile) -> str:
     raw = upload.file.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:

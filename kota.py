@@ -48,6 +48,10 @@ class Kota:
             return {"limit": 999999, "kullanilan": 0, "kalan": 999999}
         return {"limit": self.limit, "kullanilan": kullanilan, "kalan": max(0, self.limit - kullanilan)}
 
+    def _stat(self, olay):          # kilit altında çağrılır
+        a = self._a("stat", olay)
+        self.depo[a] = self._say(a) + 1
+
     def durum(self, cihaz, admin=False):
         if admin:
             return self._ozet(0, True)
@@ -61,6 +65,7 @@ class Kota:
         with self.kilit:
             ia, ga = self._a("ip", ip), self._a("genel", "*")
             if self._say(ga) >= self.genel_limit:
+                self._stat("red")
                 raise HakBitti("Bugünkü toplam kapasite doldu, yarın tekrar dene.", self.durum(cihaz))
             if self._say(ia) >= self.ip_limit:
                 raise HakBitti("Bu ağdan bugün çok fazla istek geldi, yarın tekrar dene.", self.durum(cihaz))
@@ -72,12 +77,31 @@ class Kota:
             else:
                 ca = self._a("c", cihaz)
                 if self._say(ca) >= self.limit:
+                    self._stat("red")
                     raise HakBitti(dolu, self._ozet(self.limit))
                 n = self._say(ca) + 1
                 self.depo[ca] = n
             self.depo[ia] = self._say(ia) + 1
             self.depo[ga] = self._say(ga) + 1
+            self._stat("android" if cihaz.startswith("and-") else "pc")
+            if n == 1:
+                self._stat("cihaz")
             return self._ozet(n)
+
+    def say(self, olay, gun=None):
+        with self.kilit:
+            a = self._a("stat", olay)
+            self.depo[a] = self._say(a) + 1
+
+    def ozet(self):
+        """Yönetim sayfası için: son 7 günün sayaçları (cihaz kimliği içermez)."""
+        gunler = []
+        for i in range(7):
+            g = f"{datetime.now(TR) - timedelta(days=i):%Y-%m-%d}"
+            o = lambda tur, kim, g=g: self.depo.get(f"{g}|{self.app}|{tur}|{kim}", 0)
+            gunler.append({"gun": g, "hak": o("genel", "*"), "pc": o("stat", "pc"), "android": o("stat", "android"),
+                           "cihaz": o("stat", "cihaz"), "red": o("stat", "red"), "hata": o("stat", "hata")})
+        return {"app": self.app, "gunler": gunler, "limit": self.limit, "genel_limit": self.genel_limit}
 
     def iade(self, cihaz, ip):
         """Yalnızca sunucu hatasında çağrılır (içerik reddinde hak geri verilmez)."""
