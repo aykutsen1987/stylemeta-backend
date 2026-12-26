@@ -8,9 +8,11 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.10.13
-      - key: FASHN_API_KEY
+      - key: APP_KEY            # uygulamanın gradle.properties içindeki APP_KEY ile aynı
         sync: false
-      - key: APP_KEY
+      - key: ADMIN_KEY          # tüm sunucularda aynı
         sync: false
-      - key: ADMIN_KEY
+      - key: KAPI_SECRET        # Görsel3D Render'daki KAPI_SECRET ile aynı
         sync: false
+      - key: KAPI_URL
+        value: https://gorsel3d.onrender.com
